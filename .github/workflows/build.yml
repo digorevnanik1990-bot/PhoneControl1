@@ -3,80 +3,62 @@ name: Build Phone Control APK
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Build Android APK
     runs-on: ubuntu-latest
 
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+
     steps:
-      - name: Download project
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install Java 17
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept Android SDK licenses
-        run: yes | sdkmanager --licenses
-
-      - name: Install Android SDK packages
+      - name: Find Android SDK tools
         run: |
-          sdkmanager "platform-tools"
-          sdkmanager "platforms;android-35"
-          sdkmanager "build-tools;35.0.0"
+          echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
+          find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f
+
+      - name: Accept SDK licenses
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
+
+      - name: Install SDK packages
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Find and extract Android project
+      - name: Extract project
         run: |
           mkdir -p project
-          ARCHIVE=""
-
-          for file in *.zip; do
-            if [ -f "$file" ] && unzip -Z1 "$file" | grep -q 'settings.gradle.kts$'; then
-              ARCHIVE="$file"
-              break
-            fi
-          done
-
-          if [ -z "$ARCHIVE" ]; then
-            echo "Android ZIP project not found"
-            exit 1
-          fi
-
+          ARCHIVE=$(find . -maxdepth 1 -name '*.zip' | head -n 1)
+          test -n "$ARCHIVE"
           unzip -q "$ARCHIVE" -d project
-
           SETTINGS=$(find project -name settings.gradle.kts -print -quit)
+          test -n "$SETTINGS"
+          echo "PROJECT_DIR=$(dirname "$SETTINGS")" >> $GITHUB_ENV
 
-          if [ -z "$SETTINGS" ]; then
-            echo "settings.gradle.kts not found"
-            exit 1
-          fi
-
-          PROJECT_DIR=$(dirname "$SETTINGS")
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
-      - name: Check Firebase configuration
+      - name: Check Firebase
         run: |
-          if [ ! -f "$PROJECT_DIR/app/google-services.json" ]; then
-            echo "ERROR: Add google-services.json to app folder inside ZIP"
-            exit 1
-          fi
+          test -f "$PROJECT_DIR/app/google-services.json"
 
       - name: Build APK
         run: |
