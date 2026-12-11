@@ -3,45 +3,89 @@ name: Build Phone Control APK
 on:
   workflow_dispatch:
   push:
-    branches: [ main, master ]
+    branches:
+      - main
+      - master
 
 permissions:
   contents: read
 
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
+
     steps:
-      - name: Checkout
+      - name: Download project
         uses: actions/checkout@v4
 
-      - name: Set up Java 17
+      - name: Install Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
+      - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Gradle
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager "platform-tools"
+          sdkmanager "platforms;android-35"
+          sdkmanager "build-tools;35.0.0"
+
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Check Firebase Android config
+      - name: Find and extract Android project
         run: |
-          if [ ! -f app/google-services.json ]; then
-            echo "::error::Missing app/google-services.json. Add the Android app in Firebase Console and place its google-services.json at app/google-services.json."
+          mkdir -p project
+          ARCHIVE=""
+
+          for file in *.zip; do
+            if [ -f "$file" ] && unzip -Z1 "$file" | grep -q 'settings.gradle.kts$'; then
+              ARCHIVE="$file"
+              break
+            fi
+          done
+
+          if [ -z "$ARCHIVE" ]; then
+            echo "Android ZIP project not found"
             exit 1
           fi
 
-      - name: Build debug APK
-        run: gradle --no-daemon assembleDebug
+          unzip -q "$ARCHIVE" -d project
+
+          SETTINGS=$(find project -name settings.gradle.kts -print -quit)
+
+          if [ -z "$SETTINGS" ]; then
+            echo "settings.gradle.kts not found"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$SETTINGS")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Check Firebase configuration
+        run: |
+          if [ ! -f "$PROJECT_DIR/app/google-services.json" ]; then
+            echo "ERROR: Add google-services.json to app folder inside ZIP"
+            exit 1
+          fi
+
+      - name: Build APK
+        run: |
+          cd "$PROJECT_DIR"
+          gradle assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: PhoneControl-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: PhoneControl-APK
+          path: project/**/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
